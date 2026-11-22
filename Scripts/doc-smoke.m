@@ -212,6 +212,17 @@ static void servedFolder(NSString *dir) {
     r = ((NSString *(*)(id, SEL, NSURL *, NSString *))objc_msgSend)(
         lib, @selector(pathOf:inFolder:), [NSURL fileURLWithPath:@"/tmp/a.md"], nil);
     check("with no served folder, nothing does", r == nil, r);
+
+    // Copy Path, the other way: only ever a path inside the folder.
+    NSString *(^full)(NSString *) = ^NSString *(NSString *rel) {
+        return ((NSString *(*)(id, SEL, NSString *, NSString *))objc_msgSend)(lib, @selector(path:inFolder:), rel, root);
+    };
+    r = full(@"Work/plan.md");
+    check("Copy Path gives the full path of a note", [r isEqualToString:[root stringByAppendingPathComponent:@"Work/plan.md"]], r);
+    check("and of the folder itself", [full(@"") isEqualToString:root], full(@""));
+    check("never one that steps outside it",
+          !full(@"../a.md") && !full(@"Work/../../a.md") && !full(@"/etc/hosts") && !full(@"~/a.md") && !full(@"Work//a.md"),
+          full(@"../a.md"));
 }
 
 static void pdf(NSString *dir) {

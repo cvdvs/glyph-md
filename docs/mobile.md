@@ -147,6 +147,12 @@ downloaded once), that model with a word list as a hint, and, only if
 `~/.config/glyph/voice-words.txt`, one name or term per line: the hint is
 written in the language being spoken, Romanian with its diacritics.
 
+### Writing on the phone
+
+The line you are typing stays in view: as a note grows past the keyboard, the
+page moves up with it, so the newest line never ends up under the tools. The top
+bar shows the note's word count in small gray type.
+
 ### The microphone needs the HTTPS address
 
 The phone only lets a page use the microphone on an `https://` address, so voice

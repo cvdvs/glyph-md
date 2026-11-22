@@ -16,7 +16,7 @@ static NSInteger GlyphServerPort(void) {
     return port > 0 && port < 65536 ? port : 4321;
 }
 
-@interface GlyphLibrary () <WKNavigationDelegate, WKUIDelegate, NSWindowDelegate>
+@interface GlyphLibrary () <WKNavigationDelegate, WKUIDelegate, NSWindowDelegate, WKScriptMessageHandlerWithReply>
 @property (nonatomic, strong) NSWindow *window;
 @property (nonatomic, strong) WKWebView *webView;
 @property (nonatomic, assign) BOOL pageLoaded;
@@ -91,6 +91,38 @@ static NSInteger GlyphServerPort(void) {
     return [path substringFromIndex:prefix.length];
 }
 
++ (NSString *)path:(NSString *)rel inFolder:(NSString *)folder {
+    if (!folder.length || ![rel isKindOfClass:NSString.class]) return nil;
+    if (!rel.length) return folder;
+    if ([rel hasPrefix:@"/"] || [rel hasPrefix:@"~"]) return nil;
+    for (NSString *part in [rel componentsSeparatedByString:@"/"]) {
+        if (!part.length || [part isEqualToString:@"."] || [part isEqualToString:@".."]) return nil;
+    }
+    return [folder stringByAppendingPathComponent:rel];
+}
+
+// The page's Copy Text and Copy Path. Only the server's own page, in its main
+// frame, is answered; a path is only ever one inside the served folder.
+- (void)userContentController:(WKUserContentController *)controller
+      didReceiveScriptMessage:(WKScriptMessage *)message
+                 replyHandler:(void (^)(id _Nullable, NSString * _Nullable))replyHandler {
+    WKSecurityOrigin *origin = message.frameInfo.securityOrigin;
+    BOOL ours = message.frameInfo.isMainFrame && [origin.protocol isEqualToString:@"http"] &&
+                [origin.host isEqualToString:@"127.0.0.1"] && origin.port == GlyphServerPort();
+    NSDictionary *body = [message.body isKindOfClass:NSDictionary.class] ? message.body : nil;
+    NSString *type = [body[@"type"] isKindOfClass:NSString.class] ? body[@"type"] : nil;
+    NSString *copy = nil;
+    if (ours && [type isEqualToString:@"copyText"] && [body[@"text"] isKindOfClass:NSString.class]) {
+        copy = body[@"text"];
+    } else if (ours && [type isEqualToString:@"copyPath"]) {
+        copy = [GlyphLibrary path:body[@"path"] inFolder:[GlyphLibrary servedFolder]];
+    }
+    if (!copy) { replyHandler(@NO, nil); return; }
+    NSPasteboard *board = NSPasteboard.generalPasteboard;
+    [board clearContents];
+    replyHandler(@([board setString:copy forType:NSPasteboardTypeString]), nil);
+}
+
 // The page decides, since the server is what knows which files it shows (a
 // hidden one, or one it skips, it refuses). Five seconds without an answer is a
 // server that is not there, and the file must still open somewhere.
@@ -144,6 +176,10 @@ static NSInteger GlyphServerPort(void) {
     window.frameAutosaveName = @"GlyphLibrary";
 
     WKWebViewConfiguration *config = [[WKWebViewConfiguration alloc] init];
+    // Copy Text and Copy Path from the page's menus (it retains this singleton).
+    [config.userContentController addScriptMessageHandlerWithReply:self
+                                                      contentWorld:WKContentWorld.pageWorld
+                                                              name:@"glyphMac"];
     WKWebView *web = [[WKWebView alloc] initWithFrame:window.contentView.bounds configuration:config];
     web.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     web.navigationDelegate = self;

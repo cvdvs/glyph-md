@@ -441,6 +441,37 @@
   back();
   await until(() => lib() && rowIn("note"));
 
+  // ------------------------------------------------ writing a long note
+  q('#glyph-dock [aria-label="New note"]').click();
+  await until(() => !lib() && md().querySelector("h1"));
+  document.execCommand("insertText", false, "Long walk");
+  const caret = () => {
+    const rects = window.getSelection().getRangeAt(0).getClientRects();
+    return rects.length ? rects[rects.length - 1] : window.getSelection().getRangeAt(0).startContainer.getBoundingClientRect();
+  };
+  const toolsTop = () => q("#glyph-dock").getBoundingClientRect().top;
+  let hidden = 0;
+  for (let i = 1; i <= 40; i++) {
+    document.execCommand("insertParagraph");
+    document.execCommand("insertText", false, "Line " + i + " of a walk that keeps going.");
+    await sleep(40);
+    if (caret().bottom > toolsTop()) hidden++;
+  }
+  ok("typing at the end of a long note keeps the line above the tools", hidden === 0,
+    `${hidden} of 40 lines went under them; last at ${Math.round(caret().bottom)}, tools at ${Math.round(toolsTop())}`);
+  document.execCommand("insertParagraph");
+  await sleep(100);
+  ok("a new empty line too", caret().bottom <= toolsTop(), `${Math.round(caret().bottom)} vs ${Math.round(toolsTop())}`);
+  ok("the top bar counts the words, and not the heading's #",
+    !!(await until(() => q(".glyph-nav-count").textContent === "322 words", 3000)), q(".glyph-nav-count").textContent);
+  ok("quietly: small, and in the muted color",
+    getComputedStyle(q(".glyph-nav-count")).fontSize === "13px" &&
+    getComputedStyle(q(".glyph-nav-count")).color !== getComputedStyle(md()).color,
+    getComputedStyle(q(".glyph-nav-count")).fontSize + " " + getComputedStyle(q(".glyph-nav-count")).color);
+  back();
+  await until(lib);
+  ok("and says nothing on a folder", q(".glyph-nav-count").textContent === "", q(".glyph-nav-count").textContent);
+
   ok("no page errors", errors.length === 0, errors.join(" | "));
   ok("nothing was reported as going wrong", reports.length === 0, reports.join(" | "));
   ok("the security policy refused nothing", blocked.length === 0, blocked.slice(0, 3).join(" | "));

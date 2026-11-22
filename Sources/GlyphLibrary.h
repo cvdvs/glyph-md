@@ -12,6 +12,9 @@
 + (NSString *)servedPathForURL:(NSURL *)url;
 // The same question for any folder; nil when the file is not inside it.
 + (NSString *)pathOf:(NSURL *)url inFolder:(NSString *)folder;
+// The other way: a path inside the folder ("" is the folder itself) as a full
+// path on this Mac, or nil for one that would step outside it.
++ (NSString *)path:(NSString *)rel inFolder:(NSString *)folder;
 // Opens that note in this window and shows it. NO when the page could not, so
 // the caller can open the file in a window of its own instead.
 - (void)openServedPath:(NSString *)path completion:(void (^)(BOOL opened))done;

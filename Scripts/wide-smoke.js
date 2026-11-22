@@ -183,6 +183,49 @@
   ok("with Undo beside the note pane", shown(q("#glyph-undo")) &&
     box(q("#glyph-undo")).left > box(q(".glyph-lib-list")).right);
 
+  // ------------------------------------------------ Copy Text and Copy Path, in the Mac's window
+  const closeMenu = () => q("#glyph-scrim").click();
+  side("drafts").click();
+  await until(() => note("plan.md"));
+  rightClick(note("plan.md"), 700, 200);
+  await until(() => menu("Move to…"));
+  ok("a browser gets neither, since only the Mac app can answer them", !menu("Copy Path") && !menu("Copy Text"));
+  closeMenu();
+  // A stand-in for the Mac app. WebKit has a window.webkit of its own, which a
+  // stand-in cannot replace, so this part runs where there is none.
+  if (!("webkit" in window)) {
+    const sent = [];
+    window.webkit = { messageHandlers: { glyphMac: { postMessage: async (m) => { sent.push(m); return true; } } } };
+    document.documentElement.classList.add("glyph-mac-window");
+    rightClick(note("plan.md"), 700, 200);
+    await until(() => menu("Copy Path"));
+    ok("in the Mac's window a note offers Copy Text and Copy Path", !!menu("Copy Text") && !!menu("Copy Path"));
+    menu("Copy Path").click();
+    await until(() => sent.length === 1);
+    ok("Copy Path asks the Mac for the note's place", sent[0] && sent[0].type === "copyPath" && sent[0].path === "drafts/plan.md",
+      JSON.stringify(sent[0]));
+    ok("and says it is done", !!(await until(() => /Path copied/.test(q("#glyph-status").textContent))));
+    rightClick(note("plan.md"), 700, 200);
+    await until(() => menu("Copy Text"));
+    menu("Copy Text").click();
+    await until(() => sent.length === 2);
+    ok("Copy Text sends the note's text", sent[1] && sent[1].type === "copyText" && /Plan for spring/.test(sent[1].text),
+      sent[1] && sent[1].text.slice(0, 40));
+    rightClick(side(""), 120, 300);
+    await until(() => menu("Copy Path"));
+    menu("Copy Path").click();
+    await until(() => sent.length === 3);
+    ok("the top folder copies its path too", sent[2] && sent[2].type === "copyPath" && sent[2].path === "", JSON.stringify(sent[2]));
+    side("").click();
+    await until(() => note("book.pdf"));
+    rightClick(note("book.pdf"), 700, 200);
+    await until(() => menu("Copy Path"));
+    ok("a PDF has a place to copy but no text", !!menu("Copy Path") && !menu("Copy Text"));
+    closeMenu();
+    delete window.webkit;
+    document.documentElement.classList.remove("glyph-mac-window");
+  }
+
   ok("no page errors", errors.length === 0, errors.join(" | "));
   return JSON.stringify(out);
 })()
