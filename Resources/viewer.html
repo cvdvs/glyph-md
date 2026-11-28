@@ -1140,7 +1140,10 @@
 
   /* ---- a wide window: three panes, as Notes on a Mac ---- */
   :root.glyph-mac-window { --glyph-top: 28px; }
-  body.glyph-server.glyph-wide { --side-w: 230px; --list-w: 340px; --panes-w: 570px; padding-left: var(--panes-w); }
+  body.glyph-server.glyph-wide {
+    --side-w: 230px; --list-w: 340px; --panes-w: calc(var(--side-w) + var(--list-w));
+    padding-left: var(--panes-w);
+  }
   body.glyph-server.glyph-wide #glyph-library {
     display: grid;
     grid-template-columns: var(--side-w) var(--list-w);
@@ -1200,6 +1203,37 @@
   .glyph-side-row[aria-current="true"] { background: var(--accent); color: #fff; }
   .glyph-side-row[aria-current="true"] > svg, .glyph-side-row[aria-current="true"] .glyph-lib-n { color: #fff; }
   .glyph-lib-list { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--border); }
+  /* A pane can be dragged wider or narrower, or shut. Its grip is the divider
+     itself: invisible until the pointer is on it, then a resize cursor and a
+     faint line. Wide windows only. */
+  .glyph-lib-side, .glyph-lib-list { overflow: hidden; }
+  body.glyph-side-shut .glyph-lib-side, body.glyph-list-shut .glyph-lib-list { visibility: hidden; border-right: 0; }
+  .glyph-grip { display: none; }
+  body.glyph-server.glyph-wide .glyph-grip {
+    display: block;
+    position: absolute;
+    top: 0; bottom: 0;
+    z-index: 2;
+    width: 9px;
+    cursor: col-resize;
+    touch-action: none;
+  }
+  .glyph-grip-side { left: max(0px, calc(var(--side-w) - 4px)); }
+  /* Beside the first grip, not on top of it, when the list is shut. */
+  .glyph-grip-list { left: max(calc(var(--side-w) + 5px), calc(var(--panes-w) - 4px)); }
+  .glyph-grip::after {
+    content: "";
+    position: absolute;
+    /* Left of the divider itself, where the note's top bar cannot cover it. */
+    top: 0; bottom: 0; left: 1px;
+    width: 3px;
+    border-radius: 2px;
+    background: var(--accent);
+    opacity: 0;
+    transition: opacity 0.15s 0.05s;
+  }
+  .glyph-grip:hover::after, .glyph-grip.glyph-gripping::after { opacity: 0.3; }
+  body.glyph-resizing, body.glyph-resizing * { cursor: col-resize !important; user-select: none !important; -webkit-user-select: none !important; }
   .glyph-lib-listhead { padding: max(12px, calc(var(--glyph-top) + 10px)) 16px 10px; }
   .glyph-lib-listtitle { margin: 0; font-size: 20px; font-weight: 700; overflow-wrap: anywhere; }
   .glyph-wide .glyph-lib-count { margin: 2px 0 10px; font-size: 13px; }
@@ -4461,9 +4495,73 @@ window.__glyphInstallChrome = function () {
     dropTarget(b, path);
     return b;
   }
+  // ------------------------------------------------ pane widths (wide windows)
+  // Dragging a divider sets the pane to its left; dragged almost shut, the pane
+  // shuts; a double-click shuts it or brings it back at the width it had. The
+  // note always keeps NOTE_MIN, so a smaller window narrows the list first,
+  // without forgetting the width that was chosen.
+  const PANE = { side: [160, 420, 230], list: [220, 620, 340] };   // min, max, first width
+  const NOTE_MIN = 360;
+  let panes = { side: 230, list: 340, sideWas: 230, listWas: 340 };
+  try { Object.assign(panes, JSON.parse(localStorage.getItem("glyphPanes") || "{}")); } catch (e) { /* default */ }
+  function applyPanes() {
+    const room = Math.max(0, window.innerWidth - NOTE_MIN);
+    const side = Math.min(panes.side, room);
+    const list = Math.min(panes.list, Math.max(0, room - side));
+    document.body.style.setProperty("--side-w", side + "px");
+    document.body.style.setProperty("--list-w", list + "px");
+    document.body.classList.toggle("glyph-side-shut", side === 0);
+    document.body.classList.toggle("glyph-list-shut", list === 0);
+  }
+  function savePanes() {
+    try { localStorage.setItem("glyphPanes", JSON.stringify(panes)); } catch (e) { /* private mode */ }
+  }
+  function setPane(which, width) {
+    const [min, max] = PANE[which];
+    panes[which] = width < min / 2 ? 0 : Math.round(Math.min(max, Math.max(min, width)));
+    if (panes[which]) panes[which + "Was"] = panes[which];
+    applyPanes();
+  }
+  function paneGrip(which, label) {
+    const grip = elem("div", "glyph-grip glyph-grip-" + which);
+    grip.setAttribute("role", "separator");
+    grip.setAttribute("aria-orientation", "vertical");
+    grip.setAttribute("aria-label", label);
+    grip.title = "Drag to resize. Double-click to hide or show.";
+    grip.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      const start = e.clientX;
+      const from = panes[which];
+      grip.classList.add("glyph-gripping");
+      document.body.classList.add("glyph-resizing");
+      const move = (ev) => setPane(which, from + ev.clientX - start);
+      const up = () => {
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        window.removeEventListener("pointercancel", up);
+        grip.classList.remove("glyph-gripping");
+        document.body.classList.remove("glyph-resizing");
+        savePanes();
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+      window.addEventListener("pointercancel", up);
+    });
+    grip.addEventListener("dblclick", () => {
+      panes[which] = panes[which] ? 0 : panes[which + "Was"] || PANE[which][2];
+      applyPanes();
+      savePanes();
+    });
+    return grip;
+  }
+  const sideGrip = paneGrip("side", "Folders width");
+  const listGrip = paneGrip("list", "Notes list width");
+  window.addEventListener("resize", () => { if (wide()) applyPanes(); });
+
   function renderWide() {
     // Built once and kept, so the search field keeps its focus while typing.
-    if (library.firstChild !== sidePane) library.replaceChildren(sidePane, listPane);
+    if (library.firstChild !== sidePane) { library.replaceChildren(sidePane, listPane, sideGrip, listGrip); applyPanes(); }
     if (searchPill.parentNode !== listHead) listHead.appendChild(searchPill);
     const counts = new Map();
     serverFiles.forEach((f) => {

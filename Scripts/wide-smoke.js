@@ -226,6 +226,48 @@
     document.documentElement.classList.remove("glyph-mac-window");
   }
 
+  // ------------------------------------------------ resizing and hiding the panes
+  const grip = (w) => q(".glyph-grip-" + w);
+  const paneW = (sel) => Math.round(box(q(sel)).width);
+  const drag = (el, from, to) => {
+    const y = 300;
+    el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0, clientX: from, clientY: y, pointerId: 1 }));
+    window.dispatchEvent(new PointerEvent("pointermove", { clientX: to, clientY: y, pointerId: 1 }));
+    window.dispatchEvent(new PointerEvent("pointerup", { clientX: to, clientY: y, pointerId: 1 }));
+  };
+  const dbl = (el) => el.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+  ok("each divider has a grip with a resize cursor",
+    !!grip("side") && !!grip("list") && getComputedStyle(grip("side")).cursor === "col-resize");
+  const side0 = paneW(".glyph-lib-side");
+  drag(grip("side"), side0, side0 + 70);
+  await sleep(50);
+  ok("dragging the folders' divider widens them", Math.abs(paneW(".glyph-lib-side") - (side0 + 70)) <= 1,
+    paneW(".glyph-lib-side") + " from " + side0);
+  ok("and the note moves over to make room", box(q(".glyph-lib-list")).right <= box(q("#content")).left + 1);
+  const list0 = paneW(".glyph-lib-list");
+  drag(grip("list"), box(q(".glyph-lib-list")).right, box(q(".glyph-lib-list")).left + 40);
+  await sleep(50);
+  ok("dragged almost shut, the notes list shuts", paneW(".glyph-lib-list") === 0 && body.classList.contains("glyph-list-shut"),
+    paneW(".glyph-lib-list"));
+  ok("and its grip stays there, beside the folders' one, to bring it back",
+    box(grip("list")).width > 0 && box(grip("list")).left >= box(grip("side")).right - 1);
+  dbl(grip("list"));
+  await sleep(50);
+  ok("a double-click brings it back at its width", Math.abs(paneW(".glyph-lib-list") - list0) <= 1, paneW(".glyph-lib-list"));
+  dbl(grip("side"));
+  await sleep(50);
+  ok("a double-click on the folders' divider hides the folders",
+    paneW(".glyph-lib-side") === 0 && Math.round(box(q(".glyph-lib-list")).left) === 0);
+  const kept = JSON.parse(localStorage.getItem("glyphPanes") || "{}");
+  ok("the widths are remembered", kept.side === 0 && kept.list === list0 && kept.sideWas === side0 + 70, JSON.stringify(kept));
+  dbl(grip("side"));
+  await sleep(50);
+  ok("and the folders come back as they were", Math.abs(paneW(".glyph-lib-side") - (side0 + 70)) <= 1);
+  drag(grip("list"), box(q(".glyph-lib-list")).right, innerWidth - 10);
+  await sleep(50);
+  ok("the note always keeps room to be read", innerWidth - box(q(".glyph-lib-list")).right >= 359,
+    Math.round(innerWidth - box(q(".glyph-lib-list")).right));
+
   ok("no page errors", errors.length === 0, errors.join(" | "));
   return JSON.stringify(out);
 })()
