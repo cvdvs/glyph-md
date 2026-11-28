@@ -405,12 +405,19 @@ async function main() {
   r = await fetch(`${base}/api/file?path=dates/stamped.md`, { headers: auth() });
   ok("an opened note says when it was created too",
      (await r.json()).created === new Date(2026, 5, 22, 14, 24).getTime());
-  if (process.platform === "darwin") {
-    // Stamp it as made in March (a modified time before its creation time
-    // moves the creation time back), then save it through Glyph.
+  if (process.platform === "darwin" || process.platform === "win32") {
+    // Stamp it as made in March (on a Mac a modified time before its creation
+    // time moves the creation time back; on Windows PowerShell sets it), then
+    // save it through Glyph.
     const plain = path.join(drafts, "dates", "plain.md");
     const march = new Date(2026, 2, 1, 9, 30);
     await utimes(plain, march, march);
+    if (process.platform === "win32") {
+      const { execFileSync } = await import("node:child_process");
+      execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+        "(Get-Item -LiteralPath $env:F).CreationTime = [DateTime]::Parse($env:D)"],
+        { env: { ...process.env, F: plain, D: march.toISOString() }, windowsHide: true });
+    }
     const bornBefore = (await stat(plain)).birthtimeMs;
     const opened = await (await fetch(`${base}/api/file?path=dates/plain.md`, { headers: auth() })).json();
     r = await fetch(`${base}/api/file`, {
