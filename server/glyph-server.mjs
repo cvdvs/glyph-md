@@ -472,6 +472,21 @@ function rememberTrashed(item) {
   return id;
 }
 
+// On Windows the Mac's utimes trick below does nothing (NTFS keeps a creation
+// time apart from the modified time, and Node has no call to set it), so a save
+// there stamped every note as created today. Windows' own PowerShell can set it:
+// the temp file gets the old creation date before it takes the note's place.
+// The path and the date go in through the environment, never the command line.
+function setCreatedOnWindows(file, ms) {
+  return new Promise((resolve) => {
+    const filetime = String(BigInt(Math.round(ms)) * 10000n + 116444736000000000n);  // ms since 1970 -> FILETIME
+    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+      "(Get-Item -LiteralPath $env:GLYPH_FILE).CreationTimeUtc = [DateTime]::FromFileTimeUtc([long]$env:GLYPH_FILETIME)"],
+      { env: { ...process.env, GLYPH_FILE: file, GLYPH_FILETIME: filetime }, windowsHide: true, timeout: 15_000 },
+      () => resolve());  // a save never fails over a date
+  });
+}
+
 // ------------------------------------------------------------- atomic write
 // exclusive: never replace anything at abs, not even a dangling symlink. The
 // temp file is hard-linked into place, and link() refuses an existing name, so
@@ -498,11 +513,15 @@ async function writeAtomic(abs, text, { exclusive = false } = {}) {
     await writeFile(tmp, text, { encoding: "utf8", mode: 0o644, flag: "wx" });
     if (!exclusive) {
       if (born > 0 && born < Date.now() - 1000) {
-        const now = new Date();
-        try {
-          await utimes(tmp, now, new Date(born));
-          await utimes(tmp, now, now);
-        } catch { /* a save never fails over a date */ }
+        if (process.platform === "win32") {
+          await setCreatedOnWindows(tmp, born);
+        } else {
+          const now = new Date();
+          try {
+            await utimes(tmp, now, new Date(born));
+            await utimes(tmp, now, now);
+          } catch { /* a save never fails over a date */ }
+        }
       }
       await rename(tmp, abs);
       return;
