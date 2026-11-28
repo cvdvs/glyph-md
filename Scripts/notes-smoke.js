@@ -413,8 +413,27 @@
   // On the plain address the recorder sends you to the secure one, and the note
   // goes with you. Without MediaRecorder this page looks like the plain address.
   ok("a note opens by name", await window.glyphOpenNote("note.md") === true && /A note beside the PDF/.test(md().innerText));
+  const countPlaced = () => {
+    const c = q(".glyph-nav-count").getBoundingClientRect();
+    const w = q(".glyph-note-when").getBoundingClientRect();
+    const tight = document.body.classList.contains("glyph-count-tight");
+    // Every button or button group in the bar and the tool row that the text overlaps.
+    const hits = [...document.querySelectorAll("#glyph-nav .glyph-round, #glyph-nav .glyph-pill, #glyph-dock .glyph-round, #glyph-dock .glyph-pill")]
+      .map((b) => b.getBoundingClientRect())
+      .filter((b) => b.width > 0 && b.bottom > c.top && b.top < c.bottom && c.right > b.left && c.left < b.right);
+    const off = Math.abs((c.left + c.right) / 2 - (w.left + w.right) / 2);
+    const hidden = getComputedStyle(q(".glyph-nav-count")).visibility === "hidden";
+    return { tight, hidden, hits: hits.length, off: Math.round(off), ok: hidden || (hits.length === 0 && (tight || off <= 2)) };
+  };
   ok("and says when it was created, above it", shown(q(".glyph-note-when")) && /^Created /.test(q(".glyph-note-when").textContent) &&
     q(".glyph-note-when").getBoundingClientRect().bottom <= md().getBoundingClientRect().top + 1, q(".glyph-note-when").textContent);
+  document.activeElement && document.activeElement.blur && document.activeElement.blur();
+  await sleep(100);
+  ok("reading, the word count is centered in line with the date", (() => { const p = countPlaced(); return p.ok && !p.tight; })(),
+    JSON.stringify(countPlaced()));
+  md().focus();
+  await sleep(100);
+  ok("editing, with Done in the bar, it still clears every button", countPlaced().ok, JSON.stringify(countPlaced()));
   const recorder = window.MediaRecorder;
   window.MediaRecorder = undefined;
   q(".glyph-mic").click();

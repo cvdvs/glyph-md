@@ -269,8 +269,32 @@
     Math.round(innerWidth - box(q(".glyph-lib-list")).right));
 
   // ------------------------------------------------ the list's sections, the open note, its dates
+  drag(grip("list"), box(q(".glyph-lib-list")).right, box(q(".glyph-lib-list")).left + 340);
+  await sleep(50);
+  const countPlaced = () => {
+    const c = q(".glyph-nav-count").getBoundingClientRect();
+    const w = q(".glyph-note-when").getBoundingClientRect();
+    const tight = document.body.classList.contains("glyph-count-tight");
+    // Every button or button group in the bar and the tool row that the text overlaps.
+    const hits = [...document.querySelectorAll("#glyph-nav .glyph-round, #glyph-nav .glyph-pill, #glyph-dock .glyph-round, #glyph-dock .glyph-pill")]
+      .map((b) => b.getBoundingClientRect())
+      .filter((b) => b.width > 0 && b.bottom > c.top && b.top < c.bottom && c.right > b.left && c.left < b.right);
+    const off = Math.abs((c.left + c.right) / 2 - (w.left + w.right) / 2);
+    const hidden = getComputedStyle(q(".glyph-nav-count")).visibility === "hidden";
+    return { tight, hidden, hits: hits.length, off: Math.round(off), ok: hidden || (hits.length === 0 && (tight || off <= 2)) };
+  };
+
   ok("an open note says when it was created", await window.glyphOpenNote("drafts/plan.md") === true &&
     /^Created /.test(q(".glyph-note-when").textContent) && shown(q(".glyph-note-when")), q(".glyph-note-when").textContent);
+  await sleep(100);
+  ok("the word count is centered on the note, in line with its date", (() => { const p = countPlaced(); return p.ok && !p.tight; })(),
+    JSON.stringify(countPlaced()));
+  drag(grip("list"), box(q(".glyph-lib-list")).right, innerWidth - 10);
+  await sleep(100);
+  ok("in a narrow note pane it moves aside, or out of sight, rather than run into the tools",
+    countPlaced().ok && (countPlaced().tight || countPlaced().hidden), JSON.stringify(countPlaced()));
+  drag(grip("list"), box(q(".glyph-lib-list")).right, box(q(".glyph-lib-list")).left + 340);
+  await sleep(50);
   const picked = await until(() => q('.glyph-lib-note[aria-current="true"]'));
   ok("the open note's row takes the accent, with white text",
     !!picked && getComputedStyle(picked).color === "rgb(255, 255, 255)" &&

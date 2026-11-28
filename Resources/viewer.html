@@ -1277,13 +1277,15 @@
   .glyph-wide .glyph-lib-note[aria-current="true"] + .glyph-lib-row::before { border-top-color: transparent; }
   /* The tools sit along the top of the note, as a Mac toolbar does. */
   body.glyph-server.glyph-wide #glyph-nav { left: var(--panes-w); }
-  /* Editing adds Done, and a centered "1,234 words" then ran into the share
-     button: it centers in the space left between the buttons instead. */
-  body.glyph-server.glyph-editing .glyph-nav-gap { min-width: 0; text-align: center; }
-  body.glyph-server.glyph-editing .glyph-nav-count { position: static; display: block; max-width: none; transform: none; }
-  /* The tools sit on the left of this bar here, so the count keeps to the right. */
-  body.glyph-server.glyph-wide .glyph-nav-gap { min-width: 0; text-align: right; }
-  body.glyph-server.glyph-wide .glyph-nav-count { position: static; display: block; max-width: none; transform: none; }
+  /* The count is centered on the note, in line with its date, whenever it clears
+     the buttons (placeCount measures). Where it would not, Done added while
+     editing or a narrow window, it keeps to the room between them: centered
+     there on a phone, against the right-hand buttons in a wide window, whose
+     tools take the left. */
+  body.glyph-server.glyph-count-tight .glyph-nav-gap { min-width: 0; text-align: center; }
+  body.glyph-server.glyph-wide.glyph-count-tight .glyph-nav-gap { text-align: right; }
+  body.glyph-server.glyph-count-tight .glyph-nav-count { position: static; display: block; max-width: none; transform: none; }
+  body.glyph-server.glyph-count-none .glyph-nav-count { visibility: hidden; }
   body.glyph-server.glyph-wide #glyph-dock {
     top: max(8px, var(--glyph-top));
     bottom: auto;
@@ -4539,6 +4541,7 @@ window.__glyphInstallChrome = function () {
     document.body.style.setProperty("--list-w", list + "px");
     document.body.classList.toggle("glyph-side-shut", side === 0);
     document.body.classList.toggle("glyph-list-shut", list === 0);
+    placeCount();
   }
   function savePanes() {
     try { localStorage.setItem("glyphPanes", JSON.stringify(panes)); } catch (e) { /* private mode */ }
@@ -4584,7 +4587,7 @@ window.__glyphInstallChrome = function () {
   }
   const sideGrip = paneGrip("side", "Folders width");
   const listGrip = paneGrip("list", "Notes list width");
-  window.addEventListener("resize", () => { if (wide()) applyPanes(); });
+  window.addEventListener("resize", () => { if (wide()) applyPanes(); placeCount(); });
 
   function renderWide() {
     // Built once and kept, so the search field keeps its focus while typing.
@@ -5424,6 +5427,35 @@ window.__glyphInstallChrome = function () {
     // Words, not markdown: a heading's "#" or a list's "-" is not one.
     const words = ((d.text || "").match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu) || []).length;
     el.textContent = words.toLocaleString() + (words === 1 ? " word" : " words");
+    placeCount();
+  }
+  // Room for the count centered over the note? Between Back (phone) or the
+  // tools (wide) on the left and the buttons on the right, 12px clear of each.
+  // Elements are found by id here too, for the same early-call reason.
+  function placeCount() {
+    const el = document.querySelector(".glyph-nav-count");
+    const bar = document.getElementById("glyph-nav");
+    if (!el || !bar || !el.textContent) { document.body.classList.remove("glyph-count-tight", "glyph-count-none"); return; }
+    const barBox = bar.getBoundingClientRect();
+    const text = document.createRange();
+    text.selectNodeContents(el);
+    const w = text.getBoundingClientRect().width;
+    const mid = barBox.left + barBox.width / 2;
+    const box = (b) => (b && !b.hidden && b.getBoundingClientRect().width > 0 ? b.getBoundingClientRect() : null);
+    let left = barBox.left;
+    let right = barBox.right;
+    const back = box(bar.querySelector(".glyph-round:not(.glyph-done)"));
+    if (back && back.right < mid) left = Math.max(left, back.right);
+    const tools = wide() && box(document.getElementById("glyph-dock"));
+    if (tools && tools.top < barBox.bottom) left = Math.max(left, tools.right);
+    bar.querySelectorAll(".glyph-pill, .glyph-done").forEach((b) => {
+      const x = box(b);
+      if (x && x.left > mid) right = Math.min(right, x.left);
+    });
+    document.body.classList.toggle("glyph-count-tight", mid - w / 2 < left + 12 || mid + w / 2 > right - 12);
+    // No room even beside them (a wide window's note pane at its narrowest):
+    // it steps out of sight until there is.
+    document.body.classList.toggle("glyph-count-none", w + 24 > right - left);
   }
   function holdStatus(msg) { stickyStatus = msg; status.textContent = msg; }
   function releaseStatus() { stickyStatus = null; paintStatus(); }
