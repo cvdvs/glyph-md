@@ -268,6 +268,28 @@
   ok("the note always keeps room to be read", innerWidth - box(q(".glyph-lib-list")).right >= 359,
     Math.round(innerWidth - box(q(".glyph-lib-list")).right));
 
+  // ------------------------------------------------ the list's sections, the open note, its dates
+  ok("an open note says when it was created", await window.glyphOpenNote("drafts/plan.md") === true &&
+    /^Created /.test(q(".glyph-note-when").textContent) && shown(q(".glyph-note-when")), q(".glyph-note-when").textContent);
+  const picked = await until(() => q('.glyph-lib-note[aria-current="true"]'));
+  ok("the open note's row takes the accent, with white text",
+    !!picked && getComputedStyle(picked).color === "rgb(255, 255, 255)" &&
+    getComputedStyle(picked).backgroundColor !== "rgba(0, 0, 0, 0)", picked && getComputedStyle(picked).backgroundColor);
+  ok("and its folder in the sidebar goes quiet", body.classList.contains("glyph-note-picked") &&
+    getComputedStyle(side("drafts")).backgroundColor !== getComputedStyle(picked).backgroundColor);
+  rightClick(note("plan.md"), 700, 200);
+  await until(() => menu("Pin"));
+  menu("Pin").click();
+  const pinHead = await until(() => q(".glyph-lib-pinned"));
+  ok("Pinned has its pin", !!pinHead && !!pinHead.querySelector("svg") && /Pinned/.test(pinHead.textContent));
+  const nextHead = await until(() => qa(".glyph-lib-when").find((h) => !h.classList.contains("glyph-lib-pinned")));
+  ok("and a line sets the next section apart", !!nextHead && getComputedStyle(nextHead).borderTopWidth === "1px",
+    nextHead && getComputedStyle(nextHead).borderTopWidth);
+  rightClick(note("plan.md"), 700, 200);
+  await until(() => menu("Unpin"));
+  menu("Unpin").click();
+  await until(() => !q(".glyph-lib-pinned"));
+
   ok("no page errors", errors.length === 0, errors.join(" | "));
   return JSON.stringify(out);
 })()

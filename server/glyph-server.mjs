@@ -33,7 +33,7 @@
 //     access away from home use a private tunnel (Tailscale), which is
 //     encrypted and stays off the public net.
 import { createServer } from "node:http";
-import { readFile, writeFile, readdir, stat, lstat, rename, mkdir, unlink, link, open } from "node:fs/promises";
+import { readFile, writeFile, readdir, stat, lstat, rename, mkdir, unlink, link, open, utimes } from "node:fs/promises";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { realpathSync, existsSync, readFileSync, accessSync, statSync, lstatSync, constants as FS } from "node:fs";
 import { execFileSync, execFile, spawn } from "node:child_process";
@@ -218,11 +218,22 @@ function stripLine(raw) {
 }
 
 // truncated: the text is only the head of a longer file.
+// A note's own word on when it was written, from its frontmatter, which beats
+// the disk's (an app that saves by replacing the file resets that). Only the
+// "created" keys: "date" alone is as often an event's date.
+function createdFrom(frontmatter) {
+  const m = /^(?:created|created_at|date_created|date created)\s*:\s*["']?(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?/im.exec(frontmatter);
+  if (!m) return {};
+  const at = new Date(+m[1], +m[2] - 1, +m[3], m[4] ? +m[4] : 0, m[5] ? +m[5] : 0).getTime();
+  return Number.isFinite(at) ? { created: at, createdDay: !m[4] } : {};
+}
+
 function titleAndPreview(text, name, truncated) {
   let t = text.replace(/^﻿/, "");
+  let fromFront = {};
   if (/^---[ \t]*\r?\n/.test(t)) {
     const end = /\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(t.slice(3));
-    if (end) t = t.slice(3 + end.index + end[0].length);
+    if (end) { fromFront = createdFrom(t.slice(3, 3 + end.index)); t = t.slice(3 + end.index + end[0].length); }
     else if (truncated) return { title: stem(name), preview: "" };  // all frontmatter so far
   }
   // Comments are invisible on the page, so they are invisible here.
@@ -254,8 +265,8 @@ function titleAndPreview(text, name, truncated) {
     restLen += line.length + 1;
     if (restLen > PREVIEW_MAX + 40) break;
   }
-  if (!title) return { title: stem(name), preview: "" };
-  return { title: clip(title, TITLE_MAX), preview: clip(rest.join(" "), PREVIEW_MAX) };
+  if (!title) return { title: stem(name), preview: "", ...fromFront };
+  return { title: clip(title, TITLE_MAX), preview: clip(rest.join(" "), PREVIEW_MAX), ...fromFront };
 }
 
 async function readHead(abs) {
@@ -296,6 +307,14 @@ async function eachLimited(items, limit, fn) {
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, lane));
 }
 
+// When a note was first written: its frontmatter's word, else the disk's
+// creation date, never later than its last edit (a copy can be "born" after).
+function createdOf(meta, s) {
+  if (meta.created) return { created: meta.created, ...(meta.createdDay ? { createdDay: true } : {}) };
+  const born = s.birthtimeMs > 0 ? Math.min(s.birthtimeMs, s.mtimeMs) : s.mtimeMs;
+  return { created: Math.floor(born) };
+}
+
 // ------------------------------------------------------------- file listing
 async function listFiles() {
   const found = [];
@@ -328,8 +347,9 @@ async function listFiles() {
   const out = new Array(found.length);
   const pinned = await loadPins();
   await eachLimited(found, 16, async ({ abs, rel, name, s }, i) => {
-    const { title, preview } = await fileMeta(abs, name, s);
-    out[i] = { path: rel, name, size: s.size, mtime: Math.floor(s.mtimeMs), title, preview };
+    const meta = await fileMeta(abs, name, s);
+    out[i] = { path: rel, name, size: s.size, mtime: Math.floor(s.mtimeMs), title: meta.title, preview: meta.preview,
+               ...createdOf(meta, s) };
     if (pinned.has(rel)) out[i].pinned = true;
   });
   // Forget files that are gone (renamed, deleted), so the cache cannot grow forever.
@@ -465,9 +485,25 @@ async function writeAtomic(abs, text, { exclusive = false } = {}) {
   // next edit. O_EXCL refuses to open ANY existing entry, symlink included, and
   // the random suffix also stops two concurrent writers sharing a temp file.
   const tmp = abs + "." + randomBytes(6).toString("hex") + ".glyph-tmp";
+  // A save puts a new file in the old one's place, and on a Mac the new file's
+  // creation date is the save. The old one is carried over: setting a file's
+  // modified time before its creation time moves the creation time back with
+  // it, so the new file is stamped with the old date, then with now. Where a
+  // disk cannot do that (Linux), nothing else changes.
+  let born = 0;
+  if (!exclusive) {
+    try { const st = await lstat(abs); if (st.isFile()) born = st.birthtimeMs; } catch { /* a new file */ }
+  }
   try {
     await writeFile(tmp, text, { encoding: "utf8", mode: 0o644, flag: "wx" });
     if (!exclusive) {
+      if (born > 0 && born < Date.now() - 1000) {
+        const now = new Date();
+        try {
+          await utimes(tmp, now, new Date(born));
+          await utimes(tmp, now, now);
+        } catch { /* a save never fails over a date */ }
+      }
       await rename(tmp, abs);
       return;
     }
@@ -1225,7 +1261,9 @@ const server = createServer(async (req, res) => {
             return json(res, 400, { error: "bad path" });  // symlink out
           }
           const [text, s] = await Promise.all([readFile(real, "utf8"), stat(real)]);
-          return json(res, 200, { path: url.searchParams.get("path"), text, mtime: Math.floor(s.mtimeMs) });
+          const meta = await fileMeta(real, path.basename(real), s);
+          return json(res, 200, { path: url.searchParams.get("path"), text, mtime: Math.floor(s.mtimeMs),
+                                  ...createdOf(meta, s) });
         } catch {
           return json(res, 404, { error: "not found" });
         }

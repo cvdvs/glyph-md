@@ -413,6 +413,8 @@
   // On the plain address the recorder sends you to the secure one, and the note
   // goes with you. Without MediaRecorder this page looks like the plain address.
   ok("a note opens by name", await window.glyphOpenNote("note.md") === true && /A note beside the PDF/.test(md().innerText));
+  ok("and says when it was created, above it", shown(q(".glyph-note-when")) && /^Created /.test(q(".glyph-note-when").textContent) &&
+    q(".glyph-note-when").getBoundingClientRect().bottom <= md().getBoundingClientRect().top + 1, q(".glyph-note-when").textContent);
   const recorder = window.MediaRecorder;
   window.MediaRecorder = undefined;
   q(".glyph-mic").click();

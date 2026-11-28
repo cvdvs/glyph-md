@@ -387,6 +387,42 @@ async function main() {
   ok("and so is memory.md beside them, but not a note next to them",
      !files.has("agents/memory.md") && files.has("agents/plan.md"));
   ok("a memory.md in a folder without them is a note like any other", files.has("loose/memory.md"));
+
+  // When a note was created: its frontmatter's word, else the disk's, and a save
+  // through Glyph never changes it.
+  await mkdir(path.join(drafts, "dates"));
+  await writeFile(path.join(drafts, "dates", "stamped.md"), "---\ncreated: 2026-06-22 14:24\n---\n# Stamped\n");
+  await writeFile(path.join(drafts, "dates", "day.md"), "---\ncreated: 2026-03-05\n---\n# A day\n");
+  await writeFile(path.join(drafts, "dates", "plain.md"), "# Plain\n\nNo date of its own.\n");
+  files = await listing();
+  ok("a note's own created date is the one shown",
+     files.get("dates/stamped.md").created === new Date(2026, 5, 22, 14, 24).getTime() && !files.get("dates/stamped.md").createdDay,
+     JSON.stringify(files.get("dates/stamped.md")));
+  ok("a date with no time says so", files.get("dates/day.md").created === new Date(2026, 2, 5).getTime() &&
+     files.get("dates/day.md").createdDay === true);
+  ok("without one, the disk's, never after the last edit",
+     typeof files.get("dates/plain.md").created === "number" && files.get("dates/plain.md").created <= files.get("dates/plain.md").mtime);
+  r = await fetch(`${base}/api/file?path=dates/stamped.md`, { headers: auth() });
+  ok("an opened note says when it was created too",
+     (await r.json()).created === new Date(2026, 5, 22, 14, 24).getTime());
+  if (process.platform === "darwin") {
+    // Stamp it as made in March (a modified time before its creation time
+    // moves the creation time back), then save it through Glyph.
+    const plain = path.join(drafts, "dates", "plain.md");
+    const march = new Date(2026, 2, 1, 9, 30);
+    await utimes(plain, march, march);
+    const bornBefore = (await stat(plain)).birthtimeMs;
+    const opened = await (await fetch(`${base}/api/file?path=dates/plain.md`, { headers: auth() })).json();
+    r = await fetch(`${base}/api/file`, {
+      method: "PUT", headers: auth({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ path: "dates/plain.md", text: "# Plain\n\nEdited today.\n", mtime: opened.mtime }),
+    });
+    const after = await stat(plain);
+    ok("a save keeps the note's creation date, and moves only its last edit",
+       r.status === 200 && Math.abs(after.birthtimeMs - bornBefore) < 1000 && Math.abs(bornBefore - march.getTime()) < 1000 &&
+       after.mtimeMs > Date.now() - 60000,
+       `${r.status} born ${new Date(bornBefore).toISOString()} → ${new Date(after.birthtimeMs).toISOString()}`);
+  }
   const meta = (p) => files.get(p) || {};
   ok("every entry has a title and a preview string",
      [...files.values()].every((f) => typeof f.title === "string" && f.title && typeof f.preview === "string"));

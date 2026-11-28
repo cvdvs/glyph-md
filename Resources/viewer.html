@@ -866,6 +866,22 @@
   .glyph-lib-title { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
   .glyph-lib-sub { overflow: hidden; color: var(--muted); font-size: 15px; text-overflow: ellipsis; white-space: nowrap; }
   .glyph-lib-date { margin-right: 8px; color: var(--fg); opacity: 0.6; }
+  .glyph-lib-pinned { display: flex; align-items: center; gap: 7px; }
+  .glyph-lib-pinned svg { flex: none; width: 0.9em; height: 0.9em; color: var(--accent); }
+  /* When the note was written and last changed, above it, as in Notes. */
+  .glyph-note-when { display: none; }
+  body.glyph-server.glyph-kind-note .glyph-note-when, body.glyph-server.glyph-kind-plain .glyph-note-when {
+    display: block;
+    box-sizing: border-box;
+    max-width: 720px;
+    margin: 14px auto -6px;
+    padding: 0 20px;
+    color: var(--muted);
+    font: 13px var(--chrome-font);
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+  }
+  body.glyph-server.glyph-library .glyph-note-when { visibility: hidden; }
   .glyph-lib-empty { margin: 30px 4px; color: var(--muted); font-size: 17px; }
 
   /* The bar of tools, floating at the bottom, and lifted above the keyboard. */
@@ -1248,7 +1264,15 @@
   .glyph-wide .glyph-lib-note { min-height: 0; padding: 9px 10px; border-radius: 8px; font-size: 15px; }
   .glyph-wide .glyph-lib-row + .glyph-lib-row::before { left: 10px; right: 10px; }
   .glyph-wide .glyph-lib-sub { font-size: 13px; }
-  .glyph-wide .glyph-lib-note[aria-current="true"] { background: var(--surface-press); }
+  /* The open note in the accent, as Notes colors it; its folder then quiets down. */
+  .glyph-wide .glyph-lib-note[aria-current="true"] { background: var(--accent); color: #fff; }
+  .glyph-wide .glyph-lib-note[aria-current="true"] .glyph-lib-sub,
+  .glyph-wide .glyph-lib-note[aria-current="true"] .glyph-lib-date { color: rgba(255, 255, 255, 0.82); opacity: 1; }
+  body.glyph-note-picked .glyph-side-row[aria-current="true"] { background: var(--surface-press); color: var(--fg); }
+  body.glyph-note-picked .glyph-side-row[aria-current="true"] > svg { color: var(--accent); }
+  body.glyph-note-picked .glyph-side-row[aria-current="true"] .glyph-lib-n { color: var(--muted); }
+  /* A line between sections, so Pinned and each stretch of time stand apart. */
+  .glyph-wide .glyph-lib-group + .glyph-lib-when { margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--border); }
   .glyph-wide .glyph-lib-note[aria-current="true"]::before,
   .glyph-wide .glyph-lib-note[aria-current="true"] + .glyph-lib-row::before { border-top-color: transparent; }
   /* The tools sit along the top of the note, as a Mac toolbar does. */
@@ -4429,7 +4453,10 @@ window.__glyphInstallChrome = function () {
   function appendPinned(into, files) {
     const pinned = files.filter((f) => f.pinned).sort((a, b) => b.mtime - a.mtime);
     if (!pinned.length) return files;
-    into.appendChild(elem("h2", "glyph-lib-when glyph-lib-pinned", "Pinned"));
+    const head = elem("h2", "glyph-lib-when glyph-lib-pinned");
+    head.innerHTML = UI.pin;
+    head.appendChild(elem("span", "", "Pinned"));
+    into.appendChild(head);
     const group = elem("div", "glyph-lib-group");
     pinned.forEach((f) => group.appendChild(noteRow(f, false)));
     into.appendChild(group);
@@ -4597,9 +4624,14 @@ window.__glyphInstallChrome = function () {
   // The note on the right is marked in the list, as in Notes.
   function paintSelection() {
     const d = active();
+    let shown = false;
     listRows.querySelectorAll(".glyph-lib-note").forEach((r) => {
-      r.setAttribute("aria-current", String(!!d && r.dataset.path === d.serverPath));
+      const on = !!d && r.dataset.path === d.serverPath;
+      r.setAttribute("aria-current", String(on));
+      shown = shown || on;
     });
+    // As in Notes: the open note takes the strong color, its folder a quiet one.
+    document.body.classList.toggle("glyph-note-picked", shown);
   }
   function useWidth() {
     document.body.classList.toggle("glyph-wide", wide());
@@ -4677,6 +4709,8 @@ window.__glyphInstallChrome = function () {
       const d = openDoc(name, data.text, null);   // openDoc sets .plain from the name
       d.serverPath = rel;
       d.mtime = data.mtime;
+      d.created = data.created;
+      d.createdDay = !!data.createdDay;
       d.dirty = false;
 
       // An edit that never reached the Mac — the phone lost signal, or iOS
@@ -4980,6 +5014,7 @@ window.__glyphInstallChrome = function () {
       if (!res.ok) { holdStatus("Save failed — will retry"); scheduleServerRetry(d); return; }
       const info = await res.json();
       d.mtime = info.mtime;
+      paintWhen();
       d.conflict = false;
       d.forceNext = false;
       d.retryDelay = 0;
@@ -5355,6 +5390,29 @@ window.__glyphInstallChrome = function () {
     status.textContent = words.toLocaleString() + " words";
     paintCount();
   }
+  // When the note was written and when it last changed, quietly above it, as
+  // Notes does. Created is the note's own frontmatter date if it has one, else
+  // the Mac's (which a save no longer resets); the list sorts by the last edit.
+  const whenLine = elem("p", "glyph-note-when");
+  if (serverHost()) document.getElementById("content").before(whenLine);
+  function longWhen(ms, dayOnly) {
+    const d = new Date(ms);
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const day = ms >= today ? "today" : ms >= today - 86400000 ? "yesterday"
+      : d.toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" });
+    return dayOnly ? day : day + " at " + d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  }
+  // Found by class, as paintCount is, so an early call cannot meet it unmade.
+  function paintWhen() {
+    const el = document.querySelector(".glyph-note-when");
+    if (!el) return;
+    const d = active();
+    if (!d || !d.serverPath || d.pdf || d.book || !d.created) { el.textContent = ""; return; }
+    const edited = d.mtime && d.mtime - d.created > 60000 ? " · Edited " + longWhen(d.mtime) : "";
+    el.textContent = "Created " + longWhen(d.created, d.createdDay) + edited;
+  }
+
   // The phone's quiet count, in the top bar. A note or a plain text file only.
   // It counts the text as last synced (within 600ms of typing), never forcing a
   // sync itself. Found by class, so an early call cannot meet the bar unbuilt.
@@ -5385,6 +5443,7 @@ window.__glyphInstallChrome = function () {
     ["note", "plain", "file"].forEach((k) => document.body.classList.toggle("glyph-kind-" + k, kind === k));
     backButton.hidden = wide() || (atLibrary && !libraryPath && !searchInput.value.trim());
     paintCount();
+    paintWhen();
     document.body.classList.toggle("glyph-no-doc", !d);
     if (wide()) paintSelection();
     // A book has its own Aa; a PDF has only the menu, for one or two pages.
@@ -5604,8 +5663,10 @@ window.__glyphInstallChrome = function () {
         d.serverPath = prefix + name;
         d.name = name;
         d.mtime = data.mtime;
-        serverFiles.push({ path: d.serverPath, name, size: text.length, mtime: data.mtime,
+        d.created = data.mtime;
+        serverFiles.push({ path: d.serverPath, name, size: text.length, mtime: data.mtime, created: data.mtime,
                            title: noteName(text), preview: "" });
+        paintWhen();
         releaseStatus();
         // Anything typed while the file was being made goes the usual way.
         if (d.text !== text) scheduleServerSave(d);
