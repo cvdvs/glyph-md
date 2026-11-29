@@ -414,7 +414,8 @@ async function main() {
     await utimes(plain, march, march);
     if (process.platform === "win32") {
       const { execFileSync } = await import("node:child_process");
-      execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+      const powershell = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+      execFileSync(powershell, ["-NoProfile", "-NonInteractive", "-Command",
         "(Get-Item -LiteralPath $env:F).CreationTime = [DateTime]::Parse($env:D)"],
         { env: { ...process.env, F: plain, D: march.toISOString() }, windowsHide: true });
     }

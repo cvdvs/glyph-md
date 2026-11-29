@@ -477,12 +477,18 @@ function rememberTrashed(item) {
 // there stamped every note as created today. Windows' own PowerShell can set it:
 // the temp file gets the old creation date before it takes the note's place.
 // The path and the date go in through the environment, never the command line.
+// PowerShell is named by its full path and run from the server's own folder:
+// given a bare program name, Windows looks in the current folder first, and a
+// notes folder is untrusted content (rule 38), so a powershell.exe planted
+// there would otherwise run on every save if the server were started in it.
+const POWERSHELL = path.join(process.env.SystemRoot || process.env.windir || "C:\\Windows",
+  "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 function setCreatedOnWindows(file, ms) {
   return new Promise((resolve) => {
     const filetime = String(BigInt(Math.round(ms)) * 10000n + 116444736000000000n);  // ms since 1970 -> FILETIME
-    execFile("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
+    execFile(POWERSHELL, ["-NoProfile", "-NonInteractive", "-Command",
       "(Get-Item -LiteralPath $env:GLYPH_FILE).CreationTimeUtc = [DateTime]::FromFileTimeUtc([long]$env:GLYPH_FILETIME)"],
-      { env: { ...process.env, GLYPH_FILE: file, GLYPH_FILETIME: filetime }, windowsHide: true, timeout: 15_000 },
+      { cwd: HERE, env: { ...process.env, GLYPH_FILE: file, GLYPH_FILETIME: filetime }, windowsHide: true, timeout: 15_000 },
       () => resolve());  // a save never fails over a date
   });
 }
